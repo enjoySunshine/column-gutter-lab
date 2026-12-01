@@ -16,8 +16,9 @@
  * @class An AreaText item represents text that flows inside an area, its
  *     {@link #textPath}: any path, with holes too, divided into
  *     {@link #columns} and {@link #rows}. Its lines break between words to fit
- *     the area's width where they sit. What doesn't fit flows on into the next
- *     linked text item.
+ *     the area's width where they sit, and a word too wide for it breaks
+ *     between its letters. What doesn't fit flows on into the next linked text
+ *     item.
  *
  * @extends TextItem
  */
@@ -301,8 +302,8 @@ const AreaText = TextItem.extend(
               pos === paragraph.start,
               span,
               getCut ? getCut(result.length) : 0,
-              // A word too wide for any line takes one of
-              // its own where nothing narrows the region:
+              // A word too wide for any line breaks between its
+              // letters where nothing narrows the region:
               span[1] - span[0] >= (
                 bounds.width -
                 /*#=*/ Numerical.GEOMETRIC_EPSILON
@@ -675,7 +676,8 @@ const AreaText = TextItem.extend(
     // Breaks the line from `start` at the last word, or soft hyphen, that fits
     // the room, and places it by the paragraph's justification and indents.
     // Spaces at its end hang outside the room. If not even the first word
-    // fits, it takes the line alone if `canForce`, else there's no line:
+    // fits, and `canForce`, the word breaks between its letters at the last
+    // one that fits, so the rest flows on; else there's no line:
     _breakLine: function (start, paragraph, isFirst, room, cut, canForce) {
       const that = this
       const content = this._story._content
@@ -744,7 +746,41 @@ const AreaText = TextItem.extend(
       let end = low >= 0 ? ends[low] : start
       if (end === start && ends.length) {
         if (!canForce) return null
-        end = ends[0]
+        // No end of a word fits the room: break between the letters of the
+        // first word at the last one that fits, after the spaces that hang
+        // before it, so what follows flows on into the next region instead
+        // of running on past the edge of this one. A word that continues
+        // from the one before breaks the same way:
+        let to = start
+        while (to < paragraph.end && /\s/.test(content[to])) to++
+        const stops = []
+        const letters = this._story._getLetters()
+        for (let i = 0, l = letters.length; i < l; i++) {
+          const letter = letters[i]
+          if (letter._end <= to) continue
+          // Only the first word breaks, so stop at its end:
+          if (/\s/.test(letter.getContent())) break
+          stops.push(letter._end)
+        }
+        // The longest run of letters that fits, by halving, as the line
+        // only grows:
+        low = -1
+        high = stops.length
+        while (high - low > 1) {
+          const middle = (low + high) >> 1
+          if (measure(stops[middle]).width <= width) {
+            low = middle
+          } else {
+            high = middle
+          }
+        }
+        if (low >= 0) {
+          end = stops[low]
+        } else if (!stops.length) {
+          // Only spaces, which hang outside the room:
+          end = ends[0]
+        }
+        if (end === start) return null
       }
       const line = measure(end)
       this._place(line, style, end === paragraph.end, indented)
